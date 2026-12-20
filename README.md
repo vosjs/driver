@@ -131,3 +131,9 @@ Early. The helper is ad-hoc signed, not notarised, so macOS records its permissi
 ## License
 
 [MIT](https://github.com/vosjs/driver/blob/main/LICENSE)
+
+### Movement in scripted recordings
+
+The Mac helper budgets approach and settling time from distance and the control's width along the direction of travel. Reaching an already acquired target has no second approach delay. A drag keeps the requested duration, with a separate pickup and release. Coordinate targets, modifier keys and endpoints remain exact. For controls that move on hover, resolve the selector again at click time. A hover should reveal or preview something meaningful. On a single primary click the helper can slow into an interior point on a button, link or radio control. Accessibility must confirm the same control at that point before travel and again before pressing. A target that becomes covered during this approach stops the click. Precision points and drags retain their original coordinates.
+
+A scripted performer keeps up to six successful approaches in memory. A turn after crossing a window, an unfamiliar radio group and a short reach to a neighboring control use different departure timing, acceleration and curvature. The history contains only geometry and the choice flag. It ends with the performer.

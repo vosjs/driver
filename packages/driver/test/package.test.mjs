@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { DriverError, PROTOCOL_VERSION, check, driverPath, record } from '../dist/index.js'
-import { here, onMac, readJson, root, scratch } from './helpers.mjs'
+import { has, here, onMac, readJson, root, scratch } from './helpers.mjs'
 
 const pkg = readJson(here, '..', 'package.json')
 const platformPkg = readJson(root, 'packages', 'driver-darwin', 'package.json')
@@ -184,3 +184,23 @@ describe('a request the helper refuses', { skip: macOnly }, () => {
     await assert.rejects(take.stop(), (error) => error.code === 'bad-request')
   })
 })
+
+it(
+  'checks the reach profile without taking over the pointer',
+  { skip: !onMac || !has('swiftc') },
+  () => {
+    const { dir, remove } = scratch()
+    try {
+      const test = join(dir, 'check-reach')
+      execFileSync('swiftc', [
+        join(root, 'Sources/vos-driver/Reach.swift'),
+        join(root, 'Fixtures/ReachTests.swift'),
+        '-o',
+        test,
+      ])
+      assert.match(execFileSync(test, { encoding: 'utf8' }), /Reach checks passed/)
+    } finally {
+      remove()
+    }
+  },
+)
