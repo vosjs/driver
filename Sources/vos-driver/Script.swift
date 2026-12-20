@@ -32,6 +32,7 @@ let ACCESSIBILITY_NEEDED =
   "Accessibility is not granted to the app that launched this. A scripted take acts on the app through it. Switch it on in System Settings, Privacy & Security, Accessibility."
 
 final class Driver: @unchecked Sendable {
+  private var history = ReachHistory()
   let rec: Recorder
   let pid: pid_t
   let windowID: CGWindowID
@@ -93,6 +94,16 @@ final class Driver: @unchecked Sendable {
     let enabled: Bool
     /// What the interface calls the element. Never what a person typed into it.
     var name = ""
+    var button: AXUIElement?
+    var choice = false
+
+    func hitsButton(at point: CGPoint) -> Bool {
+      guard let button else { return false }
+      var hit: AXUIElement?
+      guard AXUIElementCopyElementAtPosition(axSystem, Float(point.x), Float(point.y), &hit) == .success,
+        let hit else { return false }
+      return CFEqual(hit, button) && axBool(hit, kAXEnabledAttribute as String, default: true)
+    }
   }
 
   /// What a command acts on: an element by selector (its centre), or a point of the window.
@@ -113,7 +124,9 @@ final class Driver: @unchecked Sendable {
       // The rectangle said of it is what is seen of it: the part inside the window.
       return Target(
         point: CGPoint(x: visible.midX, y: visible.midY), rect: visible, count: found.count,
-        enabled: first.enabled, name: first.name)
+        enabled: first.enabled, name: first.name,
+        button: ["button", "radio", "link"].contains(first.role) ? first.element : nil,
+        choice: first.role == "radio")
     }
     // A point already found elsewhere (a stage's drag that ends in another app), in global points.
     if let gx = (cmd["gx"] as? NSNumber)?.doubleValue, let gy = (cmd["gy"] as? NSNumber)?.doubleValue {
@@ -195,22 +208,42 @@ final class Driver: @unchecked Sendable {
       case "click", "hover":
         guard let t = try target(cmd) else { throw notFound(cmd) }
         try forward()
-        glide(to: t.point)
+        var point = t.point
+        var aiming = false
+        if verb == "click", t.enabled, t.button != nil, let bounds = t.rect,
+          (cmd["count"] as? Int ?? 1) == 1, (cmd["button"] as? String ?? "left") == "left",
+          try modifierFlags(cmd["modifiers"]).isEmpty,
+          let candidate = Reach.landing(from: pointerLocation(), inside: bounds),
+          t.hitsButton(at: candidate)
+        {
+          point = candidate
+          aiming = true
+        }
+        let departure = pointerLocation()
+        let lead = glide(
+          to: point, bounds: t.rect, aiming: aiming, history: history, choice: t.choice,
+          viewport: aiming ? try space() : nil)
         answer["count"] = t.count
         answer["enabled"] = t.enabled
         if let r = t.rect { answer["rect"] = rectJSON(r, try space()) }
         if verb == "click" {
           // A disabled control is found and not pressed: the script hears it, and decides.
           if t.enabled {
-            usleep(60_000)
+            if lead > 0 { usleep(lead) }
+            if aiming && !t.hitsButton(at: point) {
+              throw InputError(code: "not-in-view", message: "The button moved or became covered during the approach.")
+            }
             // The press carries the element's own bounds, not whatever a hit test finds there.
             rec.pressRect = t.rect
             let held = try modifierFlags(cmd["modifiers"])
             holdModifiers(held)
             press(
-              at: t.point, count: (cmd["count"] as? Int) ?? 1, right: (cmd["button"] as? String) == "right",
+              at: point, count: (cmd["count"] as? Int) ?? 1, right: (cmd["button"] as? String) == "right",
               flags: held)
             releaseModifiers(held)
+            if aiming, let bounds = t.rect {
+              history.remember(from: departure, to: point, box: bounds, choice: t.choice)
+            }
             answer["pressed"] = true
           } else {
             answer["pressed"] = false
@@ -223,8 +256,8 @@ final class Driver: @unchecked Sendable {
         try forward()
         if cmd["selector"] != nil || cmd["x"] != nil {
           guard let t = try target(cmd) else { throw notFound(cmd) }
-          glide(to: t.point)
-          usleep(60_000)
+          let lead = glide(to: t.point, bounds: t.rect)
+          if lead > 0 { usleep(lead) }
           rec.pressRect = t.rect
           press(at: t.point)
           usleep(150_000)
@@ -258,7 +291,7 @@ final class Driver: @unchecked Sendable {
         try forward()
         if cmd["selector"] != nil || cmd["x"] != nil {
           guard let t = try target(cmd) else { throw notFound(cmd) }
-          glide(to: t.point)
+          glide(to: t.point, bounds: t.rect)
           if let r = t.rect { answer["rect"] = rectJSON(r, try space()) }
         } else if let f = try? frame(), !f.contains(pointerLocation()) {
           // The wheel turns what is under the pointer: over the window, or nothing happens.
@@ -273,21 +306,21 @@ final class Driver: @unchecked Sendable {
           throw InputError(code: "bad-request", message: "drag takes where to: \"to\", a selector or x and y.")
         }
         try forward()
-        glide(to: from.point)
-        usleep(60_000)
+        let lead = glide(to: from.point, bounds: from.rect, grip: true)
+        if lead > 0 { usleep(lead) }
         let held = try modifierFlags(cmd["modifiers"])
         rec.pressRect = from.rect
         holdModifiers(held)
         postMouse(.leftMouseDown, from.point, flags: held)
         usleep(120_000)
-        glide(to: end.point, ms: (cmd["ms"] as? NSNumber)?.doubleValue, dragging: true, flags: held)
+        glide(to: end.point, bounds: end.rect, ms: (cmd["ms"] as? NSNumber)?.doubleValue, dragging: true, flags: held)
         usleep(80_000)
         postMouse(.leftMouseUp, end.point, flags: held)
         releaseModifiers(held)
         if let r = from.rect { answer["rect"] = rectJSON(r, try space()) }
       case "move":
         guard let t = try target(cmd) else { throw notFound(cmd) }
-        glide(to: t.point, ms: (cmd["ms"] as? NSNumber)?.doubleValue)
+        glide(to: t.point, bounds: t.rect, ms: (cmd["ms"] as? NSNumber)?.doubleValue)
       default:
         throw InputError(code: "bad-request", message: "\"\(verb)\" is not a command. One of: locate, click, hover, type, press, scroll, drag, move, now, focused.")
       }

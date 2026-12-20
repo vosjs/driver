@@ -64,32 +64,35 @@ func releaseModifiers(_ flags: CGEventFlags) {
   }
 }
 
-/// How long the pointer takes to travel a distance: a reach across the window is slower than a
-/// nudge, within bounds a person's hand keeps.
-func travelMs(_ from: CGPoint, _ to: CGPoint) -> Double {
-  let distance = hypot(to.x - from.x, to.y - from.y)
-  return min(900, max(220, 180 + distance * 0.9))
-}
-
-/// Moves the pointer along a straight line, eased at both ends, on the clock: where it is at
-/// any moment depends on the time alone, not on how many steps were taken.
-func glide(to target: CGPoint, ms: Double? = nil, dragging: Bool = false, flags: CGEventFlags = []) {
+/// The approach returns the settling time in microseconds. A hover
+/// already at its target does not pay a second travel or settling cost.
+@discardableResult
+func glide(
+  to target: CGPoint, bounds: CGRect? = nil, ms: Double? = nil, grip: Bool = false,
+  dragging: Bool = false, aiming: Bool = false, flags: CGEventFlags = [],
+  history: ReachHistory = ReachHistory(), choice: Bool = false, viewport: CGRect? = nil
+) -> UInt32 {
   let from = pointerLocation()
-  let duration = ms ?? travelMs(from, target)
+  let reach = Reach(
+    from: from, to: target, target: bounds, grip: grip, aiming: aiming && !dragging,
+    history: history, choice: choice, viewport: viewport)
+  let duration = ms ?? reach.duration
   guard duration > 0, hypot(target.x - from.x, target.y - from.y) >= 0.5 else {
     postMouse(dragging ? .leftMouseDragged : .mouseMoved, target, flags: flags)
-    return
+    return reach.lead
   }
+  if reach.before > 0 { usleep(reach.before) }
   let start = CACurrentMediaTime()
   while true {
     let k = min(1, (CACurrentMediaTime() - start) * 1000 / duration)
-    let eased = k < 0.5 ? 2 * k * k : 1 - pow(-2 * k + 2, 2) / 2
+    let eased = reach.progress(k, dragging: dragging)
     postMouse(
       dragging ? .leftMouseDragged : .mouseMoved,
-      CGPoint(x: from.x + (target.x - from.x) * eased, y: from.y + (target.y - from.y) * eased), flags: flags)
+      reach.point(eased, from: from, to: target), flags: flags)
     if k >= 1 { break }
     usleep(8000)
   }
+  return reach.lead
 }
 
 /// A press and its release, where the pointer is.
