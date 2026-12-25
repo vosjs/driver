@@ -48,7 +48,10 @@ jobs:
       - run: pnpm typecheck
       # Two recording tests read their own recording with ffprobe and ffmpeg,
       # which the runners do not carry; without them those two are skipped.
+      # Not on the Intel Mac: Homebrew no longer builds packages for it, and
+      # compiling ffmpeg there takes longer than the whole job may.
       - name: Install ffmpeg
+        if: runner.arch == 'ARM64'
         run: brew install ffmpeg
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
